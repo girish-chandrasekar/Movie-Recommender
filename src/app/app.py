@@ -36,7 +36,13 @@ def recommend(model, user_id, ratings, movies, k=10):
     recs = pd.DataFrame({"item_id": candidates, "score": preds})
     recs = recs.sort_values("score", ascending=False).head(k)
     if not movies.empty:
+        if "year" not in movies.columns and "title" in movies.columns:
+            movies = movies.copy()
+            movies["year"] = movies["title"].str.extract(r"\((\d{4})\)$")
+            movies["title"] = movies["title"].str.replace(r"\s*\(\d{4}\)$", "", regex=True)
         recs = recs.merge(movies, on="item_id", how="left")
+        recs = recs.rename(columns={"title": "Title", "year": "Year"})
+        recs = recs[["Title", "Year", "item_id", "score"]]
     return recs
 
 

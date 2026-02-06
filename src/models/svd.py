@@ -1,43 +1,70 @@
 import numpy as np
 import pandas as pd
-from scipy.sparse import csr_matrix
-from sklearn.decomposition import TruncatedSVD
+from surprise import Dataset, Reader, SVD
 
 
 class SVDRecommender:
-    def __init__(self, n_components: int = 50, random_state: int = 42):
-        self.n_components = n_components
+    """
+    Regularized matrix factorization using Surprise's SVD.
+
+    Tuning parameters (adjust in scripts/train.py):
+    - n_factors: latent dimensions
+    - n_epochs: training epochs
+    - lr_all: learning rate
+    - reg_all: regularization strength
+    """
+
+    def __init__(
+        self,
+        n_factors: int = 50,
+        n_epochs: int = 20,
+        lr_all: float = 0.005,
+        reg_all: float = 0.02,
+        random_state: int = 42,
+    ):
+        self.n_factors = n_factors
+        self.n_epochs = n_epochs
+        self.lr_all = lr_all
+        self.reg_all = reg_all
         self.random_state = random_state
-        self.user_to_idx = None
-        self.item_to_idx = None
-        self.U = None
-        self.S = None
-        self.Vt = None
+        self._algo = None
+        self._trainset = None
 
     def fit(self, ratings: pd.DataFrame):
-        users = ratings["user_id"].unique()
-        items = ratings["item_id"].unique()
-        self.user_to_idx = {u: i for i, u in enumerate(users)}
-        self.item_to_idx = {m: i for i, m in enumerate(items)}
-
-        rows = ratings["user_id"].map(self.user_to_idx).to_numpy()
-        cols = ratings["item_id"].map(self.item_to_idx).to_numpy()
-        data = ratings["rating"].to_numpy()
-
-        mat = csr_matrix((data, (rows, cols)), shape=(len(users), len(items)))
-        svd = TruncatedSVD(n_components=self.n_components, random_state=self.random_state)
-        self.U = svd.fit_transform(mat)
-        self.S = svd.singular_values_
-        self.Vt = svd.components_
+        ratings = ratings.copy()
+        ratings["user_id"] = ratings["user_id"].astype(str)
+        ratings["item_id"] = ratings["item_id"].astype(str)
+        rating_min = float(ratings["rating"].min())
+        rating_max = float(ratings["rating"].max())
+        reader = Reader(rating_scale=(rating_min, rating_max))
+        data = Dataset.load_from_df(
+            ratings[["user_id", "item_id", "rating"]],
+            reader,
+        )
+        self._trainset = data.build_full_trainset()
+        self._algo = SVD(
+            n_factors=self.n_factors,
+            n_epochs=self.n_epochs,
+            lr_all=self.lr_all,
+            reg_all=self.reg_all,
+            random_state=self.random_state,
+        )
+        self._algo.fit(self._trainset)
         return self
 
     def predict(self, user_ids, item_ids):
         preds = np.zeros(len(user_ids), dtype=float)
+        if self._trainset is None or self._algo is None:
+            raise ValueError("Model not fitted. Call fit() before predict().")
+
+        raw_users = self._trainset._raw2inner_id_users
+        raw_items = self._trainset._raw2inner_id_items
+
         for i, (u, m) in enumerate(zip(user_ids, item_ids)):
-            if u not in self.user_to_idx or m not in self.item_to_idx:
+            u_raw = str(u)
+            m_raw = str(m)
+            if u_raw not in raw_users or m_raw not in raw_items:
                 preds[i] = np.nan
                 continue
-            uidx = self.user_to_idx[u]
-            midx = self.item_to_idx[m]
-            preds[i] = np.dot(self.U[uidx] * self.S, self.Vt[:, midx])
+            preds[i] = self._algo.predict(u_raw, m_raw).est
         return preds

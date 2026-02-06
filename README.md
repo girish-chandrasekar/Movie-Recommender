@@ -54,7 +54,16 @@ python scripts/train.py
 This writes:
 - `data/processed/*.joblib` (models)
 - `data/processed/metrics.json`
-- `data/processed/movies.csv`
+- `data/processed/movies.csv` (includes `item_id`, `title`, `year`)
+
+Note: Movie titles are normalized by removing the trailing `(YYYY)` and writing the year to a separate `year` column.
+
+### Tuning Parameters
+
+Edit model tuning parameters in `/Users/girish/Projects/movie-recommender-ml/scripts/train.py`:
+- Baseline: `BASELINE_REG`
+- Item-KNN: `KNN_K`, `KNN_MIN_SUPPORT`, `KNN_SIM_NAME`, `KNN_USER_BASED`
+- SVD: `SVD_N_FACTORS`, `SVD_N_EPOCHS`, `SVD_LR_ALL`, `SVD_REG_ALL`
 
 ## 5) Run the App
 

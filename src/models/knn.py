@@ -1,52 +1,63 @@
 import numpy as np
 import pandas as pd
-from scipy.sparse import csr_matrix
-from sklearn.metrics.pairwise import cosine_similarity
+from surprise import Dataset, KNNBasic, Reader
 
 
 class ItemKNN:
-    def __init__(self, k: int = 30):
+    """
+    Item-item KNN using Surprise's KNNBasic.
+
+    Tuning parameters (adjust in scripts/train.py):
+    - k: number of nearest neighbors
+    - min_support: minimum common items for similarity
+    - sim_options: similarity config (e.g., {'name': 'cosine', 'user_based': False})
+    """
+
+    def __init__(
+        self,
+        k: int = 40,
+        min_support: int = 1,
+        sim_options: dict | None = None,
+    ):
         self.k = k
-        self.user_to_idx = None
-        self.item_to_idx = None
-        self.idx_to_item = None
-        self.ratings_matrix = None
-        self.similarity = None
+        self.min_support = min_support
+        self.sim_options = sim_options or {"name": "cosine", "user_based": False}
+        self._algo = None
+        self._trainset = None
 
     def fit(self, ratings: pd.DataFrame):
-        users = ratings["user_id"].unique()
-        items = ratings["item_id"].unique()
-        self.user_to_idx = {u: i for i, u in enumerate(users)}
-        self.item_to_idx = {m: i for i, m in enumerate(items)}
-        self.idx_to_item = {i: m for m, i in self.item_to_idx.items()}
-
-        rows = ratings["user_id"].map(self.user_to_idx).to_numpy()
-        cols = ratings["item_id"].map(self.item_to_idx).to_numpy()
-        data = ratings["rating"].to_numpy()
-
-        self.ratings_matrix = csr_matrix((data, (rows, cols)), shape=(len(users), len(items)))
-        # item-item cosine
-        self.similarity = cosine_similarity(self.ratings_matrix.T)
+        ratings = ratings.copy()
+        ratings["user_id"] = ratings["user_id"].astype(str)
+        ratings["item_id"] = ratings["item_id"].astype(str)
+        rating_min = float(ratings["rating"].min())
+        rating_max = float(ratings["rating"].max())
+        reader = Reader(rating_scale=(rating_min, rating_max))
+        data = Dataset.load_from_df(
+            ratings[["user_id", "item_id", "rating"]],
+            reader,
+        )
+        self._trainset = data.build_full_trainset()
+        self._algo = KNNBasic(
+            k=self.k,
+            min_support=self.min_support,
+            sim_options=self.sim_options,
+        )
+        self._algo.fit(self._trainset)
         return self
 
     def predict(self, user_ids, item_ids):
         preds = np.zeros(len(user_ids), dtype=float)
-        for i, (u, m) in enumerate(zip(user_ids, item_ids)):
-            if u not in self.user_to_idx or m not in self.item_to_idx:
-                preds[i] = np.nan
-                continue
-            uidx = self.user_to_idx[u]
-            midx = self.item_to_idx[m]
-            sims = self.similarity[midx]
-            # top k similar items excluding the item itself
-            top_idx = np.argsort(sims)[::-1]
-            top_idx = top_idx[top_idx != midx][: self.k]
-            user_ratings = self.ratings_matrix[uidx, top_idx].toarray().ravel()
-            sim_scores = sims[top_idx]
+        if self._trainset is None or self._algo is None:
+            raise ValueError("Model not fitted. Call fit() before predict().")
 
-            mask = user_ratings > 0
-            if not mask.any():
+        raw_users = self._trainset._raw2inner_id_users
+        raw_items = self._trainset._raw2inner_id_items
+
+        for i, (u, m) in enumerate(zip(user_ids, item_ids)):
+            u_raw = str(u)
+            m_raw = str(m)
+            if u_raw not in raw_users or m_raw not in raw_items:
                 preds[i] = np.nan
                 continue
-            preds[i] = np.dot(user_ratings[mask], sim_scores[mask]) / np.sum(sim_scores[mask])
+            preds[i] = self._algo.predict(u_raw, m_raw).est
         return preds
