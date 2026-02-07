@@ -7,25 +7,28 @@ import joblib
 from tqdm import tqdm
 
 from src.config import RAW_DIR, PROCESSED_DIR, RATINGS_THRESHOLD, RANDOM_STATE
-from src.data.load import load_ratings, load_movies
+from src.data.load import load_ratings, load_movies, load_tags
 from src.data.preprocess import split_by_user
 from src.models.baseline import BaselineModel
-from src.models.knn import ItemKNN
 from src.models.svd import SVDRecommender
 from src.evaluation.evaluate import eval_regression, eval_topk
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.preprocessing import normalize
 
 # Tuning parameters (edit these values to experiment)
 BASELINE_REG = 10.0
-
-KNN_K = 40
-KNN_MIN_SUPPORT = 1
-KNN_SIM_NAME = "cosine"
-KNN_USER_BASED = False  # False = item-item, True = user-user
 
 SVD_N_FACTORS = 50
 SVD_N_EPOCHS = 20
 SVD_LR_ALL = 0.005
 SVD_REG_ALL = 0.02
+
+TOPK_K = 10
+TOPK_USER_SAMPLE = 1000  # None = all test users
+TOPK_CANDIDATE_SAMPLE = 1000  # None = all unseen items
+
+TAG_MIN_DF = 2
+TAG_MAX_FEATURES = 20000
 
 
 def main():
@@ -42,11 +45,6 @@ def main():
 
     models = {
         "baseline": BaselineModel(reg=BASELINE_REG),
-        "item_knn": ItemKNN(
-            k=KNN_K,
-            min_support=KNN_MIN_SUPPORT,
-            sim_options={"name": KNN_SIM_NAME, "user_based": KNN_USER_BASED},
-        ),
         "svd": SVDRecommender(
             n_factors=SVD_N_FACTORS,
             n_epochs=SVD_N_EPOCHS,
@@ -59,17 +57,44 @@ def main():
     results = {}
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
+    tags = load_tags(RAW_DIR)
+    if tags is not None and not tags.empty:
+        tag_df = tags[["item_id", "tag"]].dropna()
+        tag_df["tag"] = tag_df["tag"].astype(str).str.lower().str.strip()
+        tag_df = tag_df[tag_df["tag"] != ""]
+        if not tag_df.empty:
+            docs = tag_df.groupby("item_id")["tag"].apply(lambda s: " ".join(s))
+            item_ids = docs.index.to_numpy()
+            vectorizer = TfidfVectorizer(min_df=TAG_MIN_DF, max_features=TAG_MAX_FEATURES)
+            item_tag_matrix = vectorizer.fit_transform(docs.values)
+            item_tag_matrix = normalize(item_tag_matrix, norm="l2", axis=1)
+            tag_model = {
+                "vectorizer": vectorizer,
+                "item_tag_matrix": item_tag_matrix,
+                "item_ids": item_ids,
+            }
+            joblib.dump(tag_model, PROCESSED_DIR / "tag_model.joblib")
+
     with tqdm(total=len(models), desc="Training models", unit="model") as pbar:
         for name, model in models.items():
             pbar.set_description(f"Training {name}")
             model.fit(train)
             reg = eval_regression(model, test)
-            precision, recall = eval_topk(model, train, test, k=10, threshold=RATINGS_THRESHOLD)
+            precision, recall = eval_topk(
+                model,
+                train,
+                test,
+                k=TOPK_K,
+                threshold=RATINGS_THRESHOLD,
+                user_sample_size=TOPK_USER_SAMPLE,
+                candidate_sample_size=TOPK_CANDIDATE_SAMPLE,
+                random_state=RANDOM_STATE,
+            )
             results[name] = {
                 "rmse": reg["rmse"],
                 "mae": reg["mae"],
-                "precision@10": precision,
-                "recall@10": recall,
+                f"precision@{TOPK_K}": precision,
+                f"recall@{TOPK_K}": recall,
             }
             joblib.dump(model, PROCESSED_DIR / f"{name}.joblib")
             pbar.update(1)
