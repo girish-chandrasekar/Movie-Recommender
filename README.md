@@ -76,3 +76,4 @@ streamlit run src/app/app.py
 If `tags.csv` is present, the app blends collaborative scores with a TF-IDF tag profile.
 The tag model is built during training and stored in `data/processed/tag_model.joblib`.
 Adjust the hybrid weight in `/Users/girish/Projects/movie-recommender-ml/src/app/app.py` (`TAG_WEIGHT`).
+No external APIs are required to run the app.
