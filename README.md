@@ -1,4 +1,4 @@
-# Movie Recommender (MovieLens 100K)
+# Movie Recommender (MovieLens 32M)
 
 End-to-end DS/ML project: data loading, EDA, multiple recommender models, evaluation, and a Streamlit demo app.
 
